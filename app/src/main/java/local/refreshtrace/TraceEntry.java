@@ -39,6 +39,12 @@ public final class TraceEntry implements IXposedHookLoadPackage {
                 "getFinalDisplayRefreshRateId", int.class);
         hook(p.classLoader, "com.android.server.wm.OplusRefreshRatePolicyImpl",
                 "getPreferredModeIdInternal", float.class, int.class);
+        hook(p.classLoader, "com.android.server.wm.OplusRefreshRatePolicyImpl",
+                "getCorrectCandidateMode", float.class);
+        hook(p.classLoader, "com.android.server.wm.OplusRefreshRatePolicyImpl",
+                "getCorrectCandidateMode", int.class);
+        hook(p.classLoader, "com.android.server.wm.OplusRefreshRatePolicyImpl",
+                "defaultPickPreferredId");
     }
 
     private static void hook(ClassLoader loader, String cls, String name, Class<?>... args) {
@@ -77,8 +83,15 @@ public final class TraceEntry implements IXposedHookLoadPackage {
                         StringBuilder text = new StringBuilder(key)
                                 .append(" thread=").append(Thread.currentThread().getName())
                                 .append(" uptimeMs=").append(now);
-                        if (name.equals("getPreferredModeIdInternal") && !p.hasThrowable()) {
-                            appendPolicyContext(text, p.thisObject, p.getResult());
+                        if ((name.equals("getPreferredModeIdInternal")
+                                || name.equals("getCorrectCandidateMode")) && !p.hasThrowable()) {
+                            Object selected = p.getResult();
+                            if (selected instanceof android.view.Display.Mode) {
+                                android.view.Display.Mode mode = (android.view.Display.Mode) selected;
+                                text.append(" candidateHz=").append(mode.getRefreshRate());
+                                selected = mode.getModeId();
+                            }
+                            appendPolicyContext(text, p.thisObject, selected);
                         }
                         if (stack) {
                             StackTraceElement[] trace = Thread.currentThread().getStackTrace();
@@ -120,7 +133,22 @@ public final class TraceEntry implements IXposedHookLoadPackage {
         text.append(" (focus snapshot, not necessarily requesting window)");
         text.append(" androidModeId=").append(result);
         Object displayInfo = field(policy, "mDisplayInfo");
+        text.append(" contextFields=displayContent:").append(content != null)
+                .append(",focus:").append(focus != null)
+                .append(",attrs:").append(attrs != null);
         Object modes = field(displayInfo, "supportedModes");
+        if (modes instanceof Object[]) {
+            text.append(" supportedModes=[");
+            int count = 0;
+            for (Object item : (Object[]) modes) {
+                if (count++ == 12) { text.append("..."); break; }
+                if (item instanceof android.view.Display.Mode) {
+                    android.view.Display.Mode m = (android.view.Display.Mode) item;
+                    text.append(m.getModeId()).append(':').append(m.getRefreshRate()).append("Hz,");
+                }
+            }
+            text.append(']');
+        }
         if (!(result instanceof Number) || !(modes instanceof Object[])) {
             text.append(" modeHz=unknown");
             return;
