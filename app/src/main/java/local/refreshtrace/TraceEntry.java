@@ -20,9 +20,9 @@ public final class TraceEntry implements IXposedHookLoadPackage {
     private static final Object LOCK = new Object();
     private static final Map<String, Long> LAST = new HashMap<>();
     private static final ThreadLocal<Boolean> LOGGING = new ThreadLocal<>();
+    private static final Map<String, Integer> METHOD_LINES = new HashMap<>();
+    private static final Map<String, Integer> STACK_LINES = new HashMap<>();
     private static long windowStart;
-    private static int windowLines;
-    private static int stackCount;
 
     @Override public void handleLoadPackage(XC_LoadPackage.LoadPackageParam p) {
         if (!"android".equals(p.packageName)) return;
@@ -62,18 +62,24 @@ public final class TraceEntry implements IXposedHookLoadPackage {
                         synchronized (LOCK) {
                             if (now - windowStart >= 60000L) {
                                 windowStart = now;
-                                windowLines = 0;
+                                METHOD_LINES.clear();
                             }
                             Long prev = LAST.get(key);
-                            if (windowLines >= 12 || (prev != null && now - prev < 60000L)) return;
+                            int lines = METHOD_LINES.containsKey(label) ? METHOD_LINES.get(label) : 0;
+                            if (lines >= 4 || (prev != null && now - prev < 15000L)) return;
                             if (LAST.size() >= 128) LAST.clear();
                             LAST.put(key, now);
-                            windowLines++;
-                            stack = stackCount < 12;
-                            if (stack) stackCount++;
+                            METHOD_LINES.put(label, lines + 1);
+                            int stacks = STACK_LINES.containsKey(label) ? STACK_LINES.get(label) : 0;
+                            stack = stacks < 2;
+                            if (stack) STACK_LINES.put(label, stacks + 1);
                         }
                         StringBuilder text = new StringBuilder(key)
-                                .append(" thread=").append(Thread.currentThread().getName());
+                                .append(" thread=").append(Thread.currentThread().getName())
+                                .append(" uptimeMs=").append(now);
+                        if (name.equals("getPreferredModeIdInternal") && !p.hasThrowable()) {
+                            appendPolicyContext(text, p.thisObject, p.getResult());
+                        }
                         if (stack) {
                             StackTraceElement[] trace = Thread.currentThread().getStackTrace();
                             int kept = 0;
@@ -97,6 +103,41 @@ public final class TraceEntry implements IXposedHookLoadPackage {
         } catch (Throwable e) {
             status("hook SKIP " + label + " : " + e.getClass().getSimpleName());
         }
+    }
+
+    private static Object field(Object obj, String name) {
+        if (obj == null) return null;
+        try { return XposedHelpers.getObjectField(obj, name); }
+        catch (Throwable ignored) { return null; }
+    }
+
+    private static void appendPolicyContext(StringBuilder text, Object policy, Object result) {
+        Object content = field(policy, "mDisplayContent");
+        Object focus = field(content, "mCurrentFocus");
+        Object attrs = field(focus, "mAttrs");
+        Object pkg = field(attrs, "packageName");
+        text.append(" focusedPackage=").append(pkg == null ? "unknown" : pkg);
+        text.append(" (focus snapshot, not necessarily requesting window)");
+        text.append(" androidModeId=").append(result);
+        Object displayInfo = field(policy, "mDisplayInfo");
+        Object modes = field(displayInfo, "supportedModes");
+        if (!(result instanceof Number) || !(modes instanceof Object[])) {
+            text.append(" modeHz=unknown");
+            return;
+        }
+        int id = ((Number) result).intValue();
+        try {
+            for (Object mode : (Object[]) modes) {
+                if (mode instanceof android.view.Display.Mode) {
+                    android.view.Display.Mode m = (android.view.Display.Mode) mode;
+                    if (m.getModeId() == id) {
+                        text.append(" modeHz=").append(m.getRefreshRate());
+                        return;
+                    }
+                }
+            }
+        } catch (Throwable ignored) { }
+        text.append(" modeHz=unmatched");
     }
 
     private static void status(String text) {
