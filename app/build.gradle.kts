@@ -6,8 +6,8 @@ android {
         applicationId = "local.refreshtrace"
         minSdk = 27
         targetSdk = 34
-        versionCode = 3
-        versionName = "0.3-diagnostic"
+        versionCode = 4
+        versionName = "0.4-pseudo165-experiment"
     }
     buildTypes { release { isMinifyEnabled = false } }
     compileOptions {

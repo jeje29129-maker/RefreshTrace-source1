@@ -62,7 +62,18 @@ public final class TraceEntry implements IXposedHookLoadPackage {
                         String result = p.hasThrowable()
                                 ? "throws:" + p.getThrowable().getClass().getSimpleName()
                                 : String.valueOf(p.getResult());
-                        String key = label + " args=" + Arrays.toString(p.args) + " -> " + result;
+                        boolean fake165 = false;
+                        if (isRateConversion(name) && !p.hasThrowable() && p.args != null
+                                && p.args.length > 0 && p.args[0] instanceof Float
+                                && Math.abs(((Float) p.args[0]) - 165.0f) < 1.0f
+                                && fake165Enabled()) {
+                            Object original = p.getResult();
+                            p.setResult(3);
+                            result = String.valueOf(original) + " -> FORCED_ID3";
+                            fake165 = true;
+                        }
+                        String key = label + " args=" + Arrays.toString(p.args) + " -> " + result
+                                + (fake165 ? " [EXPERIMENT_ENABLED]" : "");
                         long now = SystemClock.elapsedRealtime();
                         boolean stack;
                         synchronized (LOCK) {
@@ -116,6 +127,19 @@ public final class TraceEntry implements IXposedHookLoadPackage {
         } catch (Throwable e) {
             status("hook SKIP " + label + " : " + e.getClass().getSimpleName());
         }
+    }
+
+    private static boolean isRateConversion(String name) {
+        return "getRefreshRateIdByRate".equals(name);
+    }
+
+    private static boolean fake165Enabled() {
+        try {
+            Class<?> c = Class.forName("android.os.SystemProperties");
+            Method m = c.getDeclaredMethod("get", String.class, String.class);
+            Object v = m.invoke(null, "persist.sys.refreshtrace.fake165", "0");
+            return "1".equals(String.valueOf(v));
+        } catch (Throwable ignored) { return false; }
     }
 
     private static Object field(Object obj, String name) {
